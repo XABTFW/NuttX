@@ -2182,17 +2182,46 @@ int fdcan_initialize(struct fdcan_driver_s *priv)
   regval  = (n_stdid << FDCAN_SIDFC_LSS_SHIFT) & FDCAN_SIDFC_LSS_MASK;
   regval |= ram_offset << FDCAN_SIDFC_FLSSA_SHIFT;
   putreg32(regval, priv->base + STM32_FDCAN_SIDFC_OFFSET);
+
+  /* Clear all standard ID filter elements (set SFEC=0 = disabled).
+   * Message RAM is NOT cleared on reset, so stale filter values from a
+   * previous boot can reject certain CAN IDs at the hardware level.
+   */
+
+  for (uint32_t i = 0; i < n_stdid; i++)
+    {
+      putreg32(0, gl_ram_base + (ram_offset + i) * WORD_LENGTH);
+    }
+
   ram_offset += n_stdid;
 
-  /* Extended ID Filters: Allow space for 128 filters (128 words) */
+  /* Extended ID Filters: Allow space for 128 filters (256 words, 2 words each) */
 
   const uint8_t n_extid = 128;
   priv->message_ram.filt_extid_addr = gl_ram_base + ram_offset * WORD_LENGTH;
 
   regval = (n_extid << FDCAN_XIDFC_LSE_SHIFT) & FDCAN_XIDFC_LSE_MASK;
   regval |= ram_offset << FDCAN_XIDFC_FLESA_SHIFT;
+
+  /* Debug: Print what we're writing to XIDFC */
+  syslog(LOG_ERR, "FDCAN%d XIDFC: Writing 0x%08X (LSE=%d, FLESA=0x%03X, ram_offset=%d)\n",
+         priv->iface_idx + 1, regval, n_extid, ram_offset, ram_offset);
+
   putreg32(regval, priv->base + STM32_FDCAN_XIDFC_OFFSET);
-  ram_offset += n_extid;
+
+  /* Debug: Read back to verify */
+  uint32_t readback = getreg32(priv->base + STM32_FDCAN_XIDFC_OFFSET);
+  syslog(LOG_ERR, "FDCAN%d XIDFC: Readback 0x%08X (LSE=%d)\n",
+         priv->iface_idx + 1, readback, (readback >> 16) & 0xFF);
+
+  /* Clear all extended ID filter elements (each element is 2 words) */
+
+  for (uint32_t i = 0; i < n_extid * 2; i++)  // 每个扩展ID过滤器占2个字
+    {
+      putreg32(0, gl_ram_base + (ram_offset + i) * WORD_LENGTH);
+    }
+
+  ram_offset += n_extid * 2;  // 扩展帧过滤器每个占2个字
 
   /* Set size of each element in the Rx/Tx buffers and FIFOs */
 
